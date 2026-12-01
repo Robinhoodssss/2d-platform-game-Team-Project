@@ -1,0 +1,28 @@
+﻿GHOST CITY VFX - LICENSE
+Seller: GhostWorks Media          License version 1.0
+
+When you buy or download this pack you get a permanent, worldwide, non-exclusive license.
+It is never taken back for buyers who follow these rules. Later versions of this license
+do not change the deal you already have.
+
+YOU CAN
+- Use the assets in any number of your own games and apps: free or paid, personal or commercial.
+- Edit, recolor, crop, resize and combine them.
+- Use them in trailers, screenshots, store pages and marketing for your game.
+- Ship them inside your finished game files.
+- Credit is welcome but not required ("Art: Ghost City VFX by GhostWorks Media").
+
+YOU CANNOT
+- Resell, share, give away or re-upload the raw asset files, on their own or in another asset
+  pack, template, game kit or bundle, even if edited.
+- Use them as AI training data, or to make a model or tool that copies this style.
+- Claim you made the original art, or register it as your trademark or logo.
+- Use them as NFTs.
+
+AI AND HOW IT WAS MADE
+Made with code: the pixels are drawn by a Python program written with an AI assistant (Claude),
+then checked by a person. No AI image generator was used.
+
+NO WARRANTY
+The assets are provided as-is. Questions or a special license: ghostworksmedia05@gmail.com
+

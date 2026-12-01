@@ -41,3 +41,6 @@ TagManager:
   - name: Default
     uniqueID: 0
     locked: 0
+  - name: Water foreground
+    uniqueID: 1626672367
+    locked: 0

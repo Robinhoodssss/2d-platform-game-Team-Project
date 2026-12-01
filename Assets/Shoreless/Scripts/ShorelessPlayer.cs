@@ -51,6 +51,7 @@ public sealed class ShorelessPlayer : MonoBehaviour
         if (direction != 0f) art.flipX = direction < 0f;
         animator.SetFloat("Speed", Mathf.Abs(horizontal));
         animator.SetBool("IsGrounded", Grounded);
+        animator.SetFloat("VerticalSpeed", body.velocity.y);
     }
 
     void FixedUpdate()
@@ -97,14 +98,26 @@ public sealed class ShorelessPlayer : MonoBehaviour
         art.transform.localScale = Vector3.Lerp(art.transform.localScale, artScale, 12f * Time.deltaTime);
     }
 
-    public void Teleport(Vector2 point)
+    public bool CanArriveAt(Vector2 point)
+    {
+        var capsule = GetComponent<CapsuleCollider2D>();
+        // Leave a small margin where shoes meet a platform's top.
+        Vector2 size = capsule.size - new Vector2(.04f, .10f);
+        return !Physics2D.OverlapCapsule(point + capsule.offset, size, capsule.direction, 0f, ground);
+    }
+
+    public void Teleport(Vector2 point, bool preserveMotion = false)
     {
         body.position = point;
         transform.position = new Vector3(point.x, point.y, transform.position.z);
+        Grounded = false;
+        groundedUntil = 0f;
+        if (preserveMotion) return;
+
         body.velocity = Vector2.zero;
         body.gravityScale = gravityScale;
         horizontal = jumpBufferUntil = groundedUntil = 0f;
-        shortHop = wasGrounded = Grounded = false;
+        shortHop = wasGrounded = false;
         art.transform.localScale = artScale;
     }
 }

@@ -27,6 +27,7 @@ public sealed class ShorelessArrowTrap : MonoBehaviour
         solid.useTriggers = false;
         var art = new GameObject("Flying arrow").AddComponent<SpriteRenderer>();
         art.sprite = projectile;
+        art.flipX = true; // The supplied arrow sprite points left.
         art.sortingOrder = launcher.sortingOrder + 1;
         arrow = art.transform;
         arrow.SetParent(transform, false);

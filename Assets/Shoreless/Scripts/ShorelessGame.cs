@@ -12,7 +12,9 @@ public sealed class ShorelessGame : MonoBehaviour
     public float[] stageEntries;
     public float[] fallLimits;
     public float[] stageSizes;
+    public ShorelessWater shoreWater;
     public ShorelessWater towerWater;
+    public TextMesh leverPrompt;
 
     public bool InTower { get; private set; }
     public bool InIllusion { get; private set; }
@@ -24,20 +26,55 @@ public sealed class ShorelessGame : MonoBehaviour
     bool checkpointFlood;
     bool checkpointFast;
     float checkpointWater;
-    float nextAltarTime;
+    ShorelessWaterLever[] levers;
     public float RealmHeight => InIllusion ? illusion.position.y - reality.position.y : 0f;
 
     void Start()
     {
+        levers = FindObjectsOfType<ShorelessWaterLever>();
         checkpoint = shoreStart.position;
         player.Teleport(checkpoint);
+    }
+
+    void Update()
+    {
+        if (Input.GetKeyDown(KeyCode.F)) TrySwitchRealm();
+
+        ShorelessWaterLever closest = null;
+        float bestDistance = float.PositiveInfinity;
+        foreach (var lever in levers)
+        {
+            if (lever.water != (InTower ? towerWater : shoreWater) || !lever.CanPull) continue;
+            float distance = (lever.transform.position - player.transform.position).sqrMagnitude;
+            if (distance >= bestDistance) continue;
+            closest = lever;
+            bestDistance = distance;
+        }
+
+        if (closest && Input.GetKeyDown(KeyCode.E) && closest.TryPull())
+            closest = null;
+        leverPrompt.gameObject.SetActive(closest != null);
+    }
+
+    public bool TrySwitchRealm()
+    {
+        if (!InTower || Finished) return false;
+        float offset = illusion.position.y - reality.position.y;
+        if (InIllusion) offset = -offset;
+        Vector2 target = (Vector2)player.transform.position + Vector2.up * offset;
+        if (!player.CanArriveAt(target)) return false;
+
+        InIllusion = !InIllusion;
+        player.Teleport(target, preserveMotion: true);
+        SetSectionLifts(Stage);
+        return true;
     }
 
     void LateUpdate()
     {
         if (!InTower)
         {
-            if (player.FeetY < -9f) Respawn();
+            if (player.FeetY <= shoreWater.SurfaceY(0)) Respawn();
             view.orthographicSize = 8.5f;
             float halfWidth = view.orthographicSize * view.aspect;
             float right = 116f - halfWidth;
@@ -47,7 +84,8 @@ public sealed class ShorelessGame : MonoBehaviour
         }
 
         float feet = player.FeetY - RealmHeight;
-        if (!Finished && (feet < fallLimits[Stage] || (towerWater.Flooding && feet + .18f < towerWater.Height)))
+        int waterSurface = InIllusion ? 1 : 0;
+        if (!Finished && (feet < fallLimits[Stage] || player.FeetY <= towerWater.SurfaceY(waterSurface)))
         {
             Respawn();
             feet = player.FeetY - RealmHeight;
@@ -60,7 +98,7 @@ public sealed class ShorelessGame : MonoBehaviour
         view.transform.position = cameraMarks[Stage].position + Vector3.up * RealmHeight;
     }
 
-    public void Touch(ShorelessTrigger.Action action, Vector2 point, int section)
+    public void Touch(ShorelessTrigger.Action action, Vector2 point, int section, Animator saveEffect = null)
     {
         if (action != ShorelessTrigger.Action.Gate && (!InTower || Finished || section < Stage)) return;
         switch (action)
@@ -75,30 +113,20 @@ public sealed class ShorelessGame : MonoBehaviour
                 player.Teleport(checkpoint);
                 break;
 
-            case ShorelessTrigger.Action.Altar:
-                if (Time.time < nextAltarTime) return;
-                // The new altar overlaps the player on arrival. Ignore that one enter event.
-                nextAltarTime = Time.time + .35f;
-                float previous = RealmHeight;
-                InIllusion = !InIllusion;
-                player.Teleport((Vector2)player.transform.position + Vector2.up * (RealmHeight - previous));
-                SetAltarLifts(section);
-                break;
-
             case ShorelessTrigger.Action.Flood:
                 Stage = Mathf.Max(Stage, 1);
                 towerWater.BeginRise(point.y - RealmHeight - 3f);
-                SaveCheckpoint(point, true, false);
+                SaveCheckpoint(point, true, false, saveEffect);
                 break;
 
             case ShorelessTrigger.Action.FasterFlood:
                 Stage = Mathf.Max(Stage, 2);
                 towerWater.SpeedUp(point.y - RealmHeight - 3f);
-                SaveCheckpoint(point, true, true);
+                SaveCheckpoint(point, true, true, saveEffect);
                 break;
 
             case ShorelessTrigger.Action.Checkpoint:
-                SaveCheckpoint(point, towerWater.Flooding, Stage >= 2 && towerWater.Flooding);
+                SaveCheckpoint(point, towerWater.Flooding, Stage >= 2 && towerWater.Flooding, saveEffect);
                 break;
 
             case ShorelessTrigger.Action.Finish:
@@ -115,7 +143,7 @@ public sealed class ShorelessGame : MonoBehaviour
                 yield return lift;
     }
 
-    void SetAltarLifts(int section)
+    void SetSectionLifts(int section)
     {
         Transform active = InIllusion ? illusion : reality;
         // The four section roots occupy indices 0 to 3 in each tower.
@@ -124,7 +152,7 @@ public sealed class ShorelessGame : MonoBehaviour
             lift.SetMoving(lift.transform.IsChildOf(room));
     }
 
-    void SaveCheckpoint(Vector2 point, bool flood, bool fast)
+    void SaveCheckpoint(Vector2 point, bool flood, bool fast, Animator saveEffect)
     {
         // Store the same checkpoint height in either version of the map.
         checkpoint = point + Vector2.up * (.61f - RealmHeight);
@@ -132,13 +160,18 @@ public sealed class ShorelessGame : MonoBehaviour
         checkpointFlood = flood;
         checkpointFast = fast;
         checkpointWater = flood ? Mathf.Min(towerWater.Height, checkpoint.y - 2.5f) : towerWater.low;
+        if (saveEffect) saveEffect.Play("Save", 0, 0f);
     }
 
     public void Respawn()
     {
         if (Finished) return;
         player.Teleport(checkpoint + Vector2.up * RealmHeight);
-        if (!InTower) return;
+        if (!InTower)
+        {
+            if (shoreWater.Frozen) shoreWater.ResetTo(shoreWater.low, false, false);
+            return;
+        }
 
         Stage = checkpointStage;
         towerWater.ResetTo(checkpointWater, checkpointFlood, checkpointFast);
