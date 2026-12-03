@@ -22,6 +22,8 @@ public sealed class ShorelessGame : MonoBehaviour
     const float TowerTop = 200f;
     const float ShakeDuration = .15f;
     const float RespawnDelay = 1f;
+    static readonly Color RealityCloak = new Color32(135, 255, 192, 255);
+    static readonly Color IllusionCloak = new Color32(255, 108, 119, 255);
 
     public bool InTower { get; private set; }
     public bool InIllusion { get; private set; }
@@ -45,6 +47,7 @@ public sealed class ShorelessGame : MonoBehaviour
         levers = FindObjectsOfType<ShorelessWaterLever>();
         playerBody = player.GetComponent<Rigidbody2D>();
         playerArt = player.GetComponentInChildren<SpriteRenderer>();
+        playerArt.color = RealityCloak;
         checkpoint = shoreStart.position;
         player.Teleport(checkpoint);
     }
@@ -79,6 +82,7 @@ public sealed class ShorelessGame : MonoBehaviour
         if (!player.CanArriveAt(target)) return false;
 
         InIllusion = !InIllusion;
+        playerArt.color = InIllusion ? IllusionCloak : RealityCloak;
         player.Teleport(target, preserveMotion: true);
         SetSectionLifts(Stage);
         return true;
