@@ -1,3 +1,4 @@
+using System.Collections;
 using UnityEngine;
 
 public sealed class ShorelessGame : MonoBehaviour
@@ -8,13 +9,19 @@ public sealed class ShorelessGame : MonoBehaviour
     public Transform towerStart;
     public Transform reality;
     public Transform illusion;
-    public Transform[] cameraMarks;
     public float[] stageEntries;
     public float[] fallLimits;
-    public float[] stageSizes;
     public ShorelessWater shoreWater;
     public ShorelessWater towerWater;
     public TextMesh leverPrompt;
+    [SerializeField] ParticleSystem deathBurst;
+    [SerializeField] float towerViewSize = 8.5f;
+
+    const float TowerWidth = 44f;
+    const float TowerBottom = -3f;
+    const float TowerTop = 200f;
+    const float ShakeDuration = .15f;
+    const float RespawnDelay = 1f;
 
     public bool InTower { get; private set; }
     public bool InIllusion { get; private set; }
@@ -27,17 +34,24 @@ public sealed class ShorelessGame : MonoBehaviour
     bool checkpointFast;
     float checkpointWater;
     ShorelessWaterLever[] levers;
+    Rigidbody2D playerBody;
+    SpriteRenderer playerArt;
+    bool respawning;
+    float deathStarted;
     public float RealmHeight => InIllusion ? illusion.position.y - reality.position.y : 0f;
 
     void Start()
     {
         levers = FindObjectsOfType<ShorelessWaterLever>();
+        playerBody = player.GetComponent<Rigidbody2D>();
+        playerArt = player.GetComponentInChildren<SpriteRenderer>();
         checkpoint = shoreStart.position;
         player.Teleport(checkpoint);
     }
 
     void Update()
     {
+        if (respawning) return;
         if (Input.GetKeyDown(KeyCode.F)) TrySwitchRealm();
 
         ShorelessWaterLever closest = null;
@@ -58,7 +72,7 @@ public sealed class ShorelessGame : MonoBehaviour
 
     public bool TrySwitchRealm()
     {
-        if (!InTower || Finished) return false;
+        if (!InTower || Finished || respawning) return false;
         float offset = illusion.position.y - reality.position.y;
         if (InIllusion) offset = -offset;
         Vector2 target = (Vector2)player.transform.position + Vector2.up * offset;
@@ -72,6 +86,13 @@ public sealed class ShorelessGame : MonoBehaviour
 
     void LateUpdate()
     {
+        Vector2 shake = Vector2.zero;
+        if (respawning)
+        {
+            float strength = Mathf.Clamp01(1f - (Time.time - deathStarted) / ShakeDuration);
+            if (strength > 0f) shake = Random.insideUnitCircle * (.35f * strength);
+        }
+
         if (!InTower)
         {
             if (player.FeetY <= shoreWater.SurfaceY(0)) Respawn();
@@ -79,27 +100,34 @@ public sealed class ShorelessGame : MonoBehaviour
             float halfWidth = view.orthographicSize * view.aspect;
             float right = 116f - halfWidth;
             float x = Mathf.Clamp(player.transform.position.x, halfWidth, Mathf.Max(halfWidth, right));
-            view.transform.position = new Vector3(x, 6f, -10f);
+            view.transform.position = new Vector3(x + shake.x, 6f + shake.y, -10f);
             return;
         }
 
         float feet = player.FeetY - RealmHeight;
         int waterSurface = InIllusion ? 1 : 0;
-        if (!Finished && (feet < fallLimits[Stage] || player.FeetY <= towerWater.SurfaceY(waterSurface)))
-        {
+        if (!Finished && !respawning && (feet < fallLimits[Stage] || player.FeetY <= towerWater.SurfaceY(waterSurface)))
             Respawn();
-            feet = player.FeetY - RealmHeight;
-        }
 
-        if (player.Grounded && Stage + 1 < stageEntries.Length && feet >= stageEntries[Stage + 1])
+        if (!respawning && player.Grounded && Stage + 1 < stageEntries.Length && feet >= stageEntries[Stage + 1])
             Stage++;
 
-        view.orthographicSize = stageSizes[Stage];
-        view.transform.position = cameraMarks[Stage].position + Vector3.up * RealmHeight;
+        // Keep the entire visible rectangle in the active tower, including during shake.
+        float size = Mathf.Min(towerViewSize, TowerWidth / (2f * view.aspect));
+        float halfViewWidth = size * view.aspect;
+        float left = reality.position.x;
+        float baseY = reality.position.y + RealmHeight;
+        float towerX = Mathf.Clamp(player.transform.position.x + shake.x,
+            left + halfViewWidth, left + TowerWidth - halfViewWidth);
+        float towerY = Mathf.Clamp(player.transform.position.y + size * .45f + shake.y,
+            baseY + TowerBottom + size, baseY + TowerTop - size);
+        view.orthographicSize = size;
+        view.transform.position = new Vector3(towerX, towerY, -10f);
     }
 
     public void Touch(ShorelessTrigger.Action action, Vector2 point, int section, Animator saveEffect = null)
     {
+        if (respawning) return;
         if (action != ShorelessTrigger.Action.Gate && (!InTower || Finished || section < Stage)) return;
         switch (action)
         {
@@ -165,7 +193,32 @@ public sealed class ShorelessGame : MonoBehaviour
 
     public void Respawn()
     {
-        if (Finished) return;
+        if (Finished || respawning) return;
+        respawning = true;
+        deathStarted = Time.time;
+        player.enabled = false;
+        playerBody.simulated = false;
+        leverPrompt.gameObject.SetActive(false);
+        StartCoroutine(PlayDeathAndRespawn());
+    }
+
+    IEnumerator PlayDeathAndRespawn()
+    {
+        yield return new WaitForSeconds(ShakeDuration);
+        playerArt.enabled = false;
+        if (deathBurst)
+            Instantiate(deathBurst, player.transform.position, deathBurst.transform.rotation);
+
+        yield return new WaitForSeconds(RespawnDelay - ShakeDuration);
+        RestoreCheckpoint();
+        playerBody.simulated = true;
+        playerArt.enabled = true;
+        player.enabled = true;
+        respawning = false;
+    }
+
+    void RestoreCheckpoint()
+    {
         player.Teleport(checkpoint + Vector2.up * RealmHeight);
         if (!InTower)
         {

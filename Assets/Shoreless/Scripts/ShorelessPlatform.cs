@@ -7,14 +7,14 @@ public sealed class ShorelessPlatform : MonoBehaviour
 {
     public ShorelessWater water;
     public Transform destination;
-    public float waterOrigin;
+    public int waterSurface;
+    public bool followWaterToLowTide;
     public float speed = 3.5f;
 
     Rigidbody2D body;
     Vector2 origin;
     bool moving;
     float bottomOffset;
-    float floatVelocity;
 
     public Vector2 Velocity { get; private set; }
 
@@ -24,6 +24,8 @@ public sealed class ShorelessPlatform : MonoBehaviour
         origin = body.position;
         if (water)
         {
+            // The water renderer and the floating collider update in the same physics step.
+            body.interpolation = RigidbodyInterpolation2D.None;
             var tiles = GetComponentInChildren<Tilemap>();
             bottomOffset = float.PositiveInfinity;
             foreach (var cell in tiles.cellBounds.allPositionsWithin)
@@ -45,7 +47,6 @@ public sealed class ShorelessPlatform : MonoBehaviour
         if (water)
         {
             body.position = new Vector2(origin.x, FloatHeight());
-            floatVelocity = 0f;
         }
         else
         {
@@ -56,10 +57,11 @@ public sealed class ShorelessPlatform : MonoBehaviour
 
     float FloatHeight()
     {
-        float waterY = waterOrigin + water.Height;
+        float waterY = water.SurfaceY(waterSurface);
         float target = waterY - bottomOffset - .12f;
         float upper = destination ? destination.position.y : origin.y + water.amplitude;
-        return Mathf.Clamp(target, origin.y, upper);
+        float lower = followWaterToLowTide ? float.NegativeInfinity : origin.y;
+        return Mathf.Clamp(target, lower, upper);
     }
 
     void FixedUpdate()
@@ -67,13 +69,7 @@ public sealed class ShorelessPlatform : MonoBehaviour
         Vector2 next = body.position;
         if (water)
         {
-            float target = FloatHeight();
-            next.y = Mathf.SmoothDamp(next.y, target, ref floatVelocity, .14f, Mathf.Infinity, Time.fixedDeltaTime);
-            if (target == origin.y && Mathf.Abs(next.y - origin.y) < .005f)
-            {
-                next.y = origin.y;
-                floatVelocity = 0f;
-            }
+            next.y = FloatHeight();
         }
         else if (moving && destination)
         {

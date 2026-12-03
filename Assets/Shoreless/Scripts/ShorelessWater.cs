@@ -6,6 +6,7 @@ public sealed class ShorelessWater : MonoBehaviour
     public Transform[] surfaces;
     public SpriteRenderer[] fills;
     public float low = -1f;
+    public float surfaceOffset = .85f;
     public float amplitude = 2.5f;
     public float period = 10f;
     public float ceiling = 194f;
@@ -21,11 +22,11 @@ public sealed class ShorelessWater : MonoBehaviour
     float introStart;
     float currentSpeed;
     const float IntroSeconds = 1.4f;
-    public const float SurfaceOffset = .85f;
+    const float FillBottom = -32f;
 
     public float SurfaceY(int index)
     {
-        return surfaces[index].position.y + SurfaceOffset;
+        return surfaces[index].position.y + surfaceOffset;
     }
 
     public const float FreezeDuration = 3f;
@@ -105,9 +106,12 @@ public sealed class ShorelessWater : MonoBehaviour
 
         foreach (var fill in fills)
         {
-            float depth = Mathf.Max(.05f, Height + 5f);
-            fill.size = new Vector2(44f, depth);
-            fill.transform.localPosition = new Vector3(22f, Height + .75f - depth * .5f, 0f);
+            float top = Height + surfaceOffset - .10f;
+            float depth = Mathf.Max(.05f, top - FillBottom);
+            fill.size = new Vector2(fill.size.x, depth);
+            var position = fill.transform.localPosition;
+            position.y = top - depth * .5f;
+            fill.transform.localPosition = position;
         }
     }
 }
