@@ -14,6 +14,7 @@ public sealed class ShorelessPlayer : MonoBehaviour
     [SerializeField] float jumpBufferTime = .12f;
     [SerializeField] LayerMask ground = 1;
 
+    ShorelessPlayerAppearance appearance;
     Rigidbody2D body;
     SpriteRenderer art;
     Animator animator;
@@ -36,6 +37,7 @@ public sealed class ShorelessPlayer : MonoBehaviour
         body = GetComponent<Rigidbody2D>();
         art = GetComponentInChildren<SpriteRenderer>();
         animator = art.GetComponent<Animator>();
+        appearance = new ShorelessPlayerAppearance(art);
         artScale = art.transform.localScale;
         gravityScale = body.gravityScale;
         launchSpeed = Mathf.Sqrt(2f * -Physics2D.gravity.y * gravityScale * jumpHeight);
@@ -96,7 +98,16 @@ public sealed class ShorelessPlayer : MonoBehaviour
     void LateUpdate()
     {
         art.transform.localScale = Vector3.Lerp(art.transform.localScale, artScale, 12f * Time.deltaTime);
+        appearance.Refresh();
     }
+
+    public void SetIllusionPalette(bool illusion) => appearance.SetIllusion(illusion);
+
+    public void PlayCheckpointFlash() => appearance.PlayCheckpointFlash();
+
+    void OnDisable() => appearance?.StopFlash();
+
+    void OnDestroy() => appearance?.Dispose();
 
     public bool CanArriveAt(Vector2 point)
     {

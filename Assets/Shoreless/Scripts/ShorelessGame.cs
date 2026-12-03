@@ -15,15 +15,18 @@ public sealed class ShorelessGame : MonoBehaviour
     public ShorelessWater towerWater;
     public TextMesh leverPrompt;
     [SerializeField] ParticleSystem deathBurst;
+    [SerializeField] GameObject shoreParallaxBg;
+    [SerializeField] GameObject shorePixelRain;
+    [SerializeField] GameObject towerParallaxBg;
     [SerializeField] float towerViewSize = 8.5f;
 
     const float TowerWidth = 44f;
     const float TowerBottom = -3f;
     const float TowerTop = 200f;
+    const float FloodStartBelowSpawn = 3.95f;
+    const float FloodWaterlineMargin = .45f;
     const float ShakeDuration = .15f;
     const float RespawnDelay = 1f;
-    static readonly Color RealityCloak = new Color32(135, 255, 192, 255);
-    static readonly Color IllusionCloak = new Color32(255, 108, 119, 255);
 
     public bool InTower { get; private set; }
     public bool InIllusion { get; private set; }
@@ -47,7 +50,6 @@ public sealed class ShorelessGame : MonoBehaviour
         levers = FindObjectsOfType<ShorelessWaterLever>();
         playerBody = player.GetComponent<Rigidbody2D>();
         playerArt = player.GetComponentInChildren<SpriteRenderer>();
-        playerArt.color = RealityCloak;
         checkpoint = shoreStart.position;
         player.Teleport(checkpoint);
     }
@@ -82,9 +84,8 @@ public sealed class ShorelessGame : MonoBehaviour
         if (!player.CanArriveAt(target)) return false;
 
         InIllusion = !InIllusion;
-        playerArt.color = InIllusion ? IllusionCloak : RealityCloak;
         player.Teleport(target, preserveMotion: true);
-        SetSectionLifts(Stage);
+        player.SetIllusionPalette(InIllusion);
         return true;
     }
 
@@ -117,7 +118,7 @@ public sealed class ShorelessGame : MonoBehaviour
             Stage++;
 
         // Keep the entire visible rectangle in the active tower, including during shake.
-        float size = Mathf.Min(towerViewSize, TowerWidth / (2f * view.aspect));
+        float size = TowerCameraSize;
         float halfViewWidth = size * view.aspect;
         float left = reality.position.x;
         float baseY = reality.position.y + RealmHeight;
@@ -129,15 +130,35 @@ public sealed class ShorelessGame : MonoBehaviour
         view.transform.position = new Vector3(towerX, towerY, -10f);
     }
 
-    public void Touch(ShorelessTrigger.Action action, Vector2 point, int section, Animator saveEffect = null)
+    float TowerCameraSize => Mathf.Min(towerViewSize, TowerWidth / (2f * view.aspect));
+
+    public void Touch(ShorelessTrigger.Action action, Vector2 point, int section)
     {
         if (respawning) return;
+        if (action == ShorelessTrigger.Action.CoastCheckpoint)
+        {
+            if (!InTower && !Finished)
+            {
+                Vector2 spawn = point + Vector2.up * .61f;
+                if ((checkpoint - spawn).sqrMagnitude > .0001f)
+                {
+                    checkpoint = spawn;
+                    player.PlayCheckpointFlash();
+                }
+            }
+
+            return;
+        }
+
         if (action != ShorelessTrigger.Action.Gate && (!InTower || Finished || section < Stage)) return;
         switch (action)
         {
             case ShorelessTrigger.Action.Gate:
                 if (InTower) return;
                 InTower = true;
+                if (shoreParallaxBg) shoreParallaxBg.SetActive(false);
+                if (shorePixelRain) shorePixelRain.SetActive(false);
+                if (towerParallaxBg) towerParallaxBg.SetActive(true);
                 Stage = 0;
                 checkpoint = towerStart.position;
                 checkpointWater = towerWater.low;
@@ -146,19 +167,19 @@ public sealed class ShorelessGame : MonoBehaviour
                 break;
 
             case ShorelessTrigger.Action.Flood:
+                if (towerWater.Flooding) break;
                 Stage = Mathf.Max(Stage, 1);
-                towerWater.BeginRise(point.y - RealmHeight - 3f);
-                SaveCheckpoint(point, true, false, saveEffect);
+                SaveCheckpoint(point, true, false, startFlood: true);
                 break;
 
             case ShorelessTrigger.Action.FasterFlood:
                 Stage = Mathf.Max(Stage, 2);
                 towerWater.SpeedUp(point.y - RealmHeight - 3f);
-                SaveCheckpoint(point, true, true, saveEffect);
+                SaveCheckpoint(point, true, true);
                 break;
 
             case ShorelessTrigger.Action.Checkpoint:
-                SaveCheckpoint(point, towerWater.Flooding, Stage >= 2 && towerWater.Flooding, saveEffect);
+                SaveCheckpoint(point, towerWater.Flooding, Stage >= 2 && towerWater.Flooding);
                 break;
 
             case ShorelessTrigger.Action.Finish:
@@ -175,24 +196,27 @@ public sealed class ShorelessGame : MonoBehaviour
                 yield return lift;
     }
 
-    void SetSectionLifts(int section)
-    {
-        Transform active = InIllusion ? illusion : reality;
-        // The four section roots occupy indices 0 to 3 in each tower.
-        Transform room = active.GetChild(section);
-        foreach (var lift in GetComponentsInTower())
-            lift.SetMoving(lift.transform.IsChildOf(room));
-    }
-
-    void SaveCheckpoint(Vector2 point, bool flood, bool fast, Animator saveEffect)
+    void SaveCheckpoint(Vector2 point, bool flood, bool fast, bool startFlood = false)
     {
         // Store the same checkpoint height in either version of the map.
         checkpoint = point + Vector2.up * (.61f - RealmHeight);
         checkpointStage = Stage;
         checkpointFlood = flood;
         checkpointFast = fast;
-        checkpointWater = flood ? Mathf.Min(towerWater.Height, checkpoint.y - 2.5f) : towerWater.low;
-        if (saveEffect) saveEffect.Play("Save", 0, 0f);
+        if (startFlood)
+        {
+            // The tower camera looks ahead vertically. Keep the first waterline above the bottom of the view.
+            float belowSpawn = Mathf.Min(FloodStartBelowSpawn, TowerCameraSize * .55f - FloodWaterlineMargin);
+            float surfaceBase = towerWater.SurfaceY(0) - towerWater.Height;
+            checkpointWater = checkpoint.y - belowSpawn - surfaceBase;
+            towerWater.ResetTo(checkpointWater, true, fast);
+        }
+        else
+        {
+            checkpointWater = flood ? Mathf.Min(towerWater.Height, checkpoint.y - 2.5f) : towerWater.low;
+        }
+
+        player.PlayCheckpointFlash();
     }
 
     public void Respawn()

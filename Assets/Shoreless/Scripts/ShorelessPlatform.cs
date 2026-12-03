@@ -13,7 +13,7 @@ public sealed class ShorelessPlatform : MonoBehaviour
 
     Rigidbody2D body;
     Vector2 origin;
-    bool moving;
+    bool returning;
     float bottomOffset;
 
     public Vector2 Velocity { get; private set; }
@@ -36,14 +36,9 @@ public sealed class ShorelessPlatform : MonoBehaviour
         }
     }
 
-    public void SetMoving(bool enabled)
-    {
-        moving = enabled;
-    }
-
     public void ResetToStart()
     {
-        moving = false;
+        returning = false;
         if (water)
         {
             body.position = new Vector2(origin.x, FloatHeight());
@@ -71,9 +66,12 @@ public sealed class ShorelessPlatform : MonoBehaviour
         {
             next.y = FloatHeight();
         }
-        else if (moving && destination)
+        else if (destination)
         {
-            next = Vector2.MoveTowards(body.position, destination.position, speed * Time.fixedDeltaTime);
+            Vector2 target = returning ? origin : (Vector2)destination.position;
+            next = Vector2.MoveTowards(body.position, target, speed * Time.fixedDeltaTime);
+            if (next == target)
+                returning = !returning;
         }
 
         Velocity = (next - body.position) / Time.fixedDeltaTime;
