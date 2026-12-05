@@ -13,17 +13,17 @@ public sealed class ShorelessGame : MonoBehaviour
     public float[] fallLimits;
     public ShorelessWater shoreWater;
     public ShorelessWater towerWater;
-    public TextMesh leverPrompt;
     [SerializeField] ParticleSystem deathBurst;
     [SerializeField] GameObject shoreParallaxBg;
     [SerializeField] GameObject shorePixelRain;
     [SerializeField] GameObject towerParallaxBg;
     [SerializeField] float towerViewSize = 8.5f;
+    [SerializeField] float towerTop = 200f;
 
     const float TowerWidth = 44f;
     const float TowerBottom = -3f;
-    const float TowerTop = 200f;
     const float FloodStartBelowSpawn = 3.95f;
+    const float FastFloodStartBelowCheckpoint = 8f;
     const float FloodWaterlineMargin = .45f;
     const float ShakeDuration = .15f;
     const float RespawnDelay = 1f;
@@ -37,6 +37,7 @@ public sealed class ShorelessGame : MonoBehaviour
     int checkpointStage;
     bool checkpointFlood;
     bool checkpointFast;
+    bool startedFastFlood;
     float checkpointWater;
     ShorelessWaterLever[] levers;
     Rigidbody2D playerBody;
@@ -70,9 +71,8 @@ public sealed class ShorelessGame : MonoBehaviour
             bestDistance = distance;
         }
 
-        if (closest && Input.GetKeyDown(KeyCode.E) && closest.TryPull())
-            closest = null;
-        leverPrompt.gameObject.SetActive(closest != null);
+        if (closest && Input.GetKeyDown(KeyCode.E))
+            closest.TryPull();
     }
 
     public bool TrySwitchRealm()
@@ -86,6 +86,7 @@ public sealed class ShorelessGame : MonoBehaviour
         InIllusion = !InIllusion;
         player.Teleport(target, preserveMotion: true);
         player.SetIllusionPalette(InIllusion);
+        player.PlayRealmSwitch(InIllusion);
         return true;
     }
 
@@ -125,7 +126,7 @@ public sealed class ShorelessGame : MonoBehaviour
         float towerX = Mathf.Clamp(player.transform.position.x + shake.x,
             left + halfViewWidth, left + TowerWidth - halfViewWidth);
         float towerY = Mathf.Clamp(player.transform.position.y + size * .45f + shake.y,
-            baseY + TowerBottom + size, baseY + TowerTop - size);
+            baseY + TowerBottom + size, baseY + towerTop - size);
         view.orthographicSize = size;
         view.transform.position = new Vector3(towerX, towerY, -10f);
     }
@@ -173,8 +174,11 @@ public sealed class ShorelessGame : MonoBehaviour
                 break;
 
             case ShorelessTrigger.Action.FasterFlood:
+                if (startedFastFlood) break;
+                startedFastFlood = true;
                 Stage = Mathf.Max(Stage, 2);
-                towerWater.SpeedUp(point.y - RealmHeight - 3f);
+                float fastFloodStart = point.y - RealmHeight - FastFloodStartBelowCheckpoint;
+                towerWater.ResetTo(fastFloodStart, true, true);
                 SaveCheckpoint(point, true, true);
                 break;
 
@@ -226,7 +230,6 @@ public sealed class ShorelessGame : MonoBehaviour
         deathStarted = Time.time;
         player.enabled = false;
         playerBody.simulated = false;
-        leverPrompt.gameObject.SetActive(false);
         StartCoroutine(PlayDeathAndRespawn());
     }
 

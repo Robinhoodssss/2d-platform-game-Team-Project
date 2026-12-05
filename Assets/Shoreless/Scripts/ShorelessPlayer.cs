@@ -13,6 +13,10 @@ public sealed class ShorelessPlayer : MonoBehaviour
     [SerializeField] float coyoteTime = .1f;
     [SerializeField] float jumpBufferTime = .12f;
     [SerializeField] LayerMask ground = 1;
+    [SerializeField] AudioSource actionAudio;
+    [SerializeField] AudioClip illusionIn;
+    [SerializeField] AudioClip illusionOut;
+    [SerializeField] AudioClip jumpSound;
 
     ShorelessPlayerAppearance appearance;
     Rigidbody2D body;
@@ -76,6 +80,7 @@ public sealed class ShorelessPlayer : MonoBehaviour
         if (jumpBufferUntil > Time.time && groundedUntil > Time.time)
         {
             vertical = launchSpeed + Mathf.Max(0f, ride.y);
+            PlayActionSound(jumpSound);
             jumpBufferUntil = groundedUntil = 0f;
             shortHop = true;
             Grounded = false;
@@ -102,6 +107,14 @@ public sealed class ShorelessPlayer : MonoBehaviour
     }
 
     public void SetIllusionPalette(bool illusion) => appearance.SetIllusion(illusion);
+
+    public void PlayRealmSwitch(bool inIllusion) => PlayActionSound(inIllusion ? illusionIn : illusionOut);
+
+    void PlayActionSound(AudioClip clip)
+    {
+        if (actionAudio && clip)
+            actionAudio.PlayOneShot(clip);
+    }
 
     public void PlayCheckpointFlash() => appearance.PlayCheckpointFlash();
 

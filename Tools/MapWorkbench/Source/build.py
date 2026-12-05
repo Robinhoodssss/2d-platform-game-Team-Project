@@ -16,6 +16,7 @@ TOWER = {'Reality tower - 02 to 05': 'reality', 'Illusion tower - 02 to 05': 'il
 MAP_TYPES = {'Terrain': 'terrain', 'Common stone': 'terrain',
              'Blue platforms - reality only': 'blue', 'Red platforms - illusion only': 'red'}
 CONTEXT = ('Coast - ', 'Atmosphere - ', 'Connector to ', 'Props - ', 'Structure - ', 'Exit - ')
+DECORATIONS = ('barrel', 'crate_32', 'sack', 'rubble', 'bones', 'cobweb_left')
 PLATFORM = '332b6a3a203b8864781deedd38c5c5eb'
 TRIGGER = 'cab75f8133ce9ab43bda3dd224dd5255'
 AXE = '78da478e01fb0dd4d947681e4c78123d'
@@ -36,7 +37,7 @@ def xy(value):
             for axis in ('x', 'y')]
 
 
-def export(project):
+def export(project, catalog_guids=()):
     source = (project / SCENE).read_bytes()
     guid_paths = {}
     for meta in (project / 'Assets').rglob('*.meta'):
@@ -123,6 +124,12 @@ def export(project):
                             r'    second:\n      serializedVersion: 2\n      m_TileIndex: (\d+)', body)
         return [[int(x), int(y), material(indexed[int(idx)])] for x, y, idx in parsed]
 
+    used_tiles = defaultdict(set)
+    for body in blocks['1839735485'].values():
+        go = refs(field(body, 'm_GameObject'), 'fileID')
+        for _, _, guid in grid_cells(body):
+            used_tiles[guid].add(game_objects.get(go, ''))
+
     for identifier, b in blocks['1839735485'].items():
         go = refs(field(b, 'm_GameObject'), 'fileID')
         t = by_go.get(go)
@@ -138,11 +145,17 @@ def export(project):
             continue
         data = view(number, realm, root)
         cells = grid_cells(b)
+        decoration = (name.startswith(('Coast - ', 'Props - ', 'Atmosphere - ')) and
+                      name != 'Atmosphere - reflected light' and world(t) == world(root))
         if kind:
             if world(t) != world(root):
                 raise ValueError(f'Editable map {name} does not use the section grid')
             data['layers'][kind] = {'id': identifier, 'path': '/'.join(parts), 'cells': cells}
             material_use[kind].update(guid for _, _, guid in cells)
+        elif decoration:
+            data['layers']['decor-' + identifier] = {'id': identifier, 'path': '/'.join(parts), 'cells': cells}
+            if name == 'Coast - harbour props' or name.startswith('Atmosphere - '):
+                data['decorationLayer'] = 'decor-' + identifier
         elif cells and world(t) == world(root):
             data['context'].extend(cells)
 
@@ -171,6 +184,7 @@ def export(project):
         if script == PLATFORM:
             destination = refs(field(b, 'destination'), 'fileID')
             tied_to_water = refs(field(b, 'water'), 'fileID') != '0'
+            has_fixed_route = not tied_to_water or field(b, 'followWaterWithoutLimits', '0') != '1'
             peers = [t] + children[t]
             cells = []
             for child in peers:
@@ -184,7 +198,7 @@ def export(project):
                        name=parts[-2] if parts[-1] == 'Platform' else parts[-1], cells=cells,
                        scale=world(t)[1], speed=float(field(b, 'speed', '3.5')),
                        editable=not tied_to_water and destination in transforms)
-            if destination in transforms:
+            if has_fixed_route and destination in transforms:
                 obj.update(to=point(destination, origin), destinationId=destination)
         elif script == TRIGGER:
             action = int(field(b, 'action', '0'))
@@ -217,6 +231,18 @@ def export(project):
         palette[label] = material(guid)
 
     guid_by_path = {path: guid for guid, path in guid_paths.items()}
+    decoration_palette = {
+        realm: {name: material(guid_by_path[f'Assets/TidePassages/FullDungeon/Tiles/{color}/props/{name}.asset'])
+                for name in DECORATIONS}
+        for realm, color in [('coast', 'crypt'), ('reality', 'mossy'), ('illusion', 'ember')]
+    }
+    decoration_catalog = {guid: sorted(layers) for guid, layers in used_tiles.items()}
+    for guid in catalog_guids:
+        if guid in guid_paths and (project / guid_paths[guid]).is_file():
+            decoration_catalog.setdefault(material(guid), [])
+    for props in decoration_palette.values():
+        for guid in props.values():
+            decoration_catalog.setdefault(guid, [])
     ember_dir = 'Assets/TidePassages/FullDungeon/Tiles/ember/terrain_stone/'
     ember_materials = {}
     for guid, entry in list(materials.items()):
@@ -239,7 +265,8 @@ def export(project):
     return {'source': {'project': 'Shoreless-2d-platform-game', 'scene': SCENE,
                        'sha256': hashlib.sha256(source).hexdigest()},
             'sections': dict(sorted(sections.items())), 'materials': materials,
-            'palette': palette, 'emberMaterials': ember_materials,
+            'palette': palette, 'emberMaterials': ember_materials, 'decorationPalette': decoration_palette,
+            'decorationCatalog': decoration_catalog,
             'coin': texture('Assets/TidePassages/FullDungeon/Sprites/crypt/animated/coin_spin/frames/coin_spin_0.png'),
             'scenery': {'coast': texture(f'{backgrounds}/Lighthouse/L0_StormSky.png'),
                                           'tower': texture(f'{backgrounds}/Tower/L1_Tower_MidArches.png')},
@@ -251,11 +278,22 @@ def main():
     parser.add_argument('project', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--compatible-draft', action='append', default=[], metavar='SHA256')
+    parser.add_argument('--catalog-from', type=Path, help='Keep available tile assets from an earlier workbench HTML')
+    parser.add_argument('--visual-rebase', type=Path, help='Prior draft digest and exact visual tile substitutions')
     args = parser.parse_args()
-    data = export(args.project)
+    catalog_guids = []
+    if args.catalog_from:
+        previous = args.catalog_from.read_text(encoding='utf-8')
+        match = re.search(r'<script id="baseline" type="application/json">(.*?)</script>', previous, re.S)
+        if not match:
+            parser.error('--catalog-from must be a built workbench HTML file')
+        catalog_guids = json.loads(match[1]).get('decorationCatalog', {})
+    data = export(args.project, catalog_guids)
     if any(not re.fullmatch('[0-9a-f]{64}', digest) for digest in args.compatible_draft):
         parser.error('--compatible-draft requires a lowercase scene SHA-256')
     data['compatibleDrafts'] = args.compatible_draft
+    if args.visual_rebase:
+        data['visualRebase'] = json.loads(args.visual_rebase.read_text(encoding='utf-8'))
     template = (HERE / 'index.html').read_text(encoding='utf-8')
     output = template.replace('/* WORKBENCH_CSS */', (HERE / 'styles.css').read_text(encoding='utf-8'))
     output = output.replace('/* WORKBENCH_DATA */', json.dumps(data, ensure_ascii=False).replace('<', r'\u003c'))

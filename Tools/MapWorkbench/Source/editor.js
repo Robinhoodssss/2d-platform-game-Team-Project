@@ -10,16 +10,26 @@ const mini = el('overview');
 const sectionNames = { '01': '海岸', '02': '塔入口', '03': '上涨区', '04': '塔中段', '05': '塔顶' };
 const realmNames = { coast: '海岸', reality: '现实', illusion: '幻觉' };
 const names = { grey: '灰石', green: '苔绿石', blue: '蓝色方块', red: '红色方块', orange: '橙色平台' };
+const decorationNames = {
+    barrel: '木桶', crate_32: '小木箱', crate_64: '大木箱', sack: '麻袋', rubble: '碎石', bones: '骸骨',
+    bucket: '木桶提篮', cage_hanging: '悬挂铁笼', hanging_cage: '悬挂铁笼', cauldron: '铁锅',
+    cobweb_left: '左侧蛛网', cobweb_right: '右侧蛛网', coffin_closed: '闭合棺木', coffin_open: '敞开棺木',
+    skeleton_lying: '躺倒的骷髅', skeleton_sitting: '坐姿骷髅', skull_pile: '头骨堆', table: '木桌',
+    wooden_rack: '木架', brazier: '火盆', candelabra: '烛台', candelabra_unlit: '熄灭的烛台',
+    wall_beam: '墙梁', wall_drain: '墙面排水口', wall_pilaster: '壁柱', wall_window: '墙窗',
+    shackles: '镣铐', chain_long: '长铁链', ladder: '木梯', platform_wood: '木平台',
+};
 const objectNames = { platform: '移动平台', float: '潮汐浮木', checkpoint: '存档点', coin: '金币', flood: '涨水存档点', hazard: '摆动陷阱', gate: '入口', finish: '终点', spawn: '出生点', trigger: '触发器' };
 const paletteColors = { grey: '#72868c', green: '#6c8876', blue: '#579fc8', red: '#bc686d', orange: '#d29a61' };
 const platformStyles = {
-    grey: ['灰石 · 通用', 'both'], green: ['苔绿石 · 通用', 'both'],
+    grey: ['灰石 · 现实', 'reality'], green: ['苔绿石 · 通用', 'both'],
     blue: ['蓝色 · 现实', 'reality'], red: ['红色 · 幻觉', 'illusion'],
     orange: ['橙色 · 幻觉常态', 'illusion'],
 };
 const tools = [ ['select', '选择', '↖', 'V'], ['paint', '加方块', '▧', 'B'], ['erase', '删方块', '⊟', 'E'],
     ['sample', '取样', '⊙', 'I'], ['platform', '移动平台', '↔', 'M'], ['removePlatform', '删移动平台', '⊖', 'X'],
-    ['checkpoint', '存档点', '◇', 'C'], ['coin', '加金币', '◉', 'G'] ];
+    ['checkpoint', '存档点', '◇', 'C'], ['coin', '加金币', '◉', 'G'],
+    ['addDecor', '加装饰物', '✦', 'P'], ['eraseDecor', '删装饰物', '×', 'K'] ];
 const storeKey = `shoreless-map-edits-${base.source.sha256}`;
 const contract = 'shoreless-map-edits';
 const sourceTiles = new Map();
@@ -57,8 +67,10 @@ let section = '01';
 let realm = 'coast';
 let tool = 'select';
 let brush = 'grey';
+let decorationBrush = null;
 let sampled = null;
 let camera = { x: 0, y: 0, scale: 15 };
+let seamFocused = false;
 let selected = null;
 let hover = null;
 let routeStart = null;
@@ -146,6 +158,17 @@ function isOrangeBrush() {
     return sampled ? base.materials[sampled.guid].path.includes('/ember/terrain_stone/') : brush === 'orange';
 }
 
+function isGrayTile(guid) {
+    return !!guid && /\/(?:crypt|grey)(?:\/terrain_stone\/|_terrain_stone_singles_)/.test(base.materials[guid]?.path || '');
+}
+
+function isGrayBrush() {
+    return sampled ? sampled.layer === 'terrain' && isGrayTile(sampled.guid) : brush === 'grey';
+}
+
+const isDecorationLayer = (layer) => layer.startsWith('decor-');
+const isProtectedDecoration = (guid) => !!guid && /light|candelabra|candle|brazier|torch|lantern|flame|lever|checkpoint|portal|coin|gem/i.test(base.materials[guid]?.name || '');
+
 function realmTile(guid, scope, layer = 'terrain') {
     return guid && scope === 'illusion' && layer === 'terrain' ? base.emberMaterials[guid] || guid : guid;
 }
@@ -154,6 +177,7 @@ function destinationRealms(layer) {
     if (layer === 'blue') return ['reality'];
     if (layer === 'red') return ['illusion'];
     if (isOrangeBrush()) return ['illusion'];
+    if (realm !== 'coast' && isGrayBrush()) return ['reality'];
     if (realm === 'coast' || el('paintScope').value === 'current') return [realm];
     return ['reality', 'illusion'];
 }
@@ -163,15 +187,47 @@ function currentTile(sectionId, scope, layer, x, y, draft = edits) {
     return draft.cells[key] ? draft.cells[key].after : sourceTiles.get(key) || null;
 }
 
-function setCell(scope, layer, x, y, after) {
-    const key = sourceKey(section, scope, layer, x, y);
-    const entry = sourceEntry(section, scope, layer, x, y, after);
+function connectedSections(scope) {
+    return scope === 'coast' ? ['01'] : Object.keys(base.sections).filter(id => base.sections[id].views[scope]);
+}
+
+function sectionOffset(id, scope = realm) {
+    const anchor = base.sections[section].views[scope].origin;
+    const origin = base.sections[id].views[scope].origin;
+    return [origin[0] - anchor[0], origin[1] - anchor[1]];
+}
+
+function sectionCellsAt(scope, x, y) {
+    return connectedSections(scope).map(id => {
+        const [dx, dy] = sectionOffset(id, scope);
+        return { id, x: x - dx, y: y - dy };
+    }).reverse();
+}
+
+function worldTileHits(scope, layer, x, y) {
+    return sectionCellsAt(scope, x, y).flatMap(point => {
+        const guid = currentTile(point.id, scope, layer, point.x, point.y);
+        return guid ? [{ ...point, guid }] : [];
+    });
+}
+
+function ownerAt(scope, x, y, layer) {
+    const candidates = sectionCellsAt(scope, x, y).filter(point =>
+        within(point.x, point.y, base.sections[point.id].bounds) &&
+        (!layer || base.sections[point.id].views[scope].layers[layer]));
+    return candidates.find(point => point.y >= 0) || candidates.at(-1);
+}
+
+function setCell(scope, layer, x, y, after, sharedErase, sectionId = section) {
+    const key = sourceKey(sectionId, scope, layer, x, y);
+    const entry = sourceEntry(sectionId, scope, layer, x, y, after);
+    if (typeof sharedErase === 'boolean') entry.sharedErase = sharedErase;
     if (entry.before === entry.after) delete edits.cells[key];
     else edits.cells[key] = entry;
 }
 
 function drawTile(x, y) {
-    if (!within(x, y)) return;
+    if (!ownerAt(realm, x, y)) return;
     if (tool === 'erase') {
         const key = `${x}/${y}`;
         if (drag.erased.has(key)) return;
@@ -179,16 +235,21 @@ function drawTile(x, y) {
         const target = tileAt(x, y);
         if (!target) return;
         const partner = realm !== 'coast' && target.layer === 'terrain' ? otherRealm() : null;
-        if (partner && currentTile(section, partner, 'terrain', x, y)) setCell(partner, 'terrain', x, y, null);
-        setCell(realm, target.layer, x, y, null);
+        const counterparts = partner ? worldTileHits(partner, 'terrain', x, y) : [];
+        const shared = counterparts.length > 0 && !isGrayTile(target.guid) && !isGrayTile(counterparts[0].guid);
+        if (shared) for (const point of counterparts) setCell(partner, 'terrain', point.x, point.y, null, true, point.id);
+        for (const point of target.hits) setCell(realm, target.layer, point.x, point.y, null, shared, point.id);
         queueRender();
         return;
     }
     const layer = layerChoice();
     const after = sampled?.guid || base.palette[brush];
     for (const r of destinationRealms(layer)) {
-        if (!base.sections[section].views[r]?.layers[layer]) continue;
-        setCell(r, layer, x, y, realmTile(after, r, layer));
+        const [existing, ...duplicates] = worldTileHits(r, layer, x, y);
+        const owner = existing || ownerAt(r, x, y, layer);
+        if (!owner) continue;
+        setCell(r, layer, owner.x, owner.y, realmTile(after, r, layer), undefined, owner.id);
+        for (const point of duplicates) setCell(r, layer, point.x, point.y, null, false, point.id);
     }
     queueRender();
 }
@@ -213,8 +274,8 @@ function drawStroke(start, end) {
 function tileAt(x, y) {
     const layers = realm === 'coast' ? ['terrain'] : [realm === 'reality' ? 'blue' : 'red', 'terrain'];
     for (const layer of layers) {
-        const guid = currentTile(section, realm, layer, x, y);
-        if (guid) return { guid, layer };
+        const hits = worldTileHits(realm, layer, x, y);
+        if (hits.length) return { guid: hits[0].guid, layer, hits };
     }
     return null;
 }
@@ -271,10 +332,7 @@ function addObject(kind, at, to = null) {
 function supportAt(at, r) {
     const x = Math.floor(at[0]);
     const y = Math.round(at[1]) - 1;
-    return Object.keys(base.sections[section].views[r].layers).some(layer => {
-        const key = sourceKey(section, r, layer, x, y);
-        return !!(edits.cells[key] ? edits.cells[key].after : sourceTiles.get(key));
-    });
+    return ['terrain', 'blue', 'red'].some(layer => worldTileHits(r, layer, x, y).length);
 }
 
 function applyPosition(point) {
@@ -300,6 +358,7 @@ function renderNav() {
     }));
     el('mapTitle').textContent = `${section}  ${sectionNames[section]}`;
     el('mapSubtitle').textContent = section === '01' ? '第一关' : '塔内区域';
+    el('seam').hidden = !['03', '04'].includes(section);
     const modes = section === '01' ? ['coast'] : ['reality', 'illusion'];
     el('modes').hidden = modes.length === 1;
     el('modes').replaceChildren(...modes.map(mode => {
@@ -337,6 +396,70 @@ function chooseScope() {
     return field('放置范围', input);
 }
 
+function decorationLabel(guid) {
+    const material = base.materials[guid];
+    return decorationNames[material.name.toLowerCase()] || material.name.replaceAll('_', ' ');
+}
+
+function decorationCategory(guid) {
+    const { path, name } = base.materials[guid];
+    if (/terrain_| plank /.test(name)) return 'terrain';
+    if (/background_walls|wall_|shackles|chain_long|ladder/.test(path)) return 'walls';
+    if (/glow|water|lever|gate|door|gem|parallax/i.test(path)) return 'other';
+    return 'props';
+}
+
+function decorationVariant(guid) {
+    const path = base.materials[guid].path;
+    const family = path.match(/\/(crypt|mossy|ember|grey)(?:\/|_)/)?.[1];
+    return { crypt: '灰石系', mossy: '苔绿系', ember: '橙褐系', grey: '浅灰系' }[family] ||
+        (path.includes('/Passage Details/') ? '海岸道具' : '场景瓦片');
+}
+
+function selectedDecoration() {
+    return decorationBrush || base.decorationPalette[realm].barrel;
+}
+
+function updateDecorationInfo(count) {
+    el('decorInfo').textContent = `显示 ${count} / ${Object.keys(base.decorationCatalog).length} 张。已选：${decorationLabel(selectedDecoration())}。放置到${realmNames[realm]}的装饰图层。`;
+}
+
+function renderDecorationPalette() {
+    const palette = el('decorPalette');
+    if (tool !== 'addDecor') { palette.replaceChildren(); return; }
+    const category = el('decorCategory').value;
+    const terms = el('decorSearch').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const preferred = new Set(Object.values(base.decorationPalette[realm]));
+    const guids = Object.keys(base.decorationCatalog).filter(guid => {
+        if (category !== 'all' && category !== decorationCategory(guid)) return false;
+        const material = base.materials[guid];
+        const haystack = `${decorationLabel(guid)} ${decorationVariant(guid)} ${material.name} ${material.path} ${base.decorationCatalog[guid].join(' ')}`.toLowerCase();
+        return terms.every(term => haystack.includes(term));
+    }).sort((a, b) => Number(preferred.has(b)) - Number(preferred.has(a)) || decorationLabel(a).localeCompare(decorationLabel(b), 'zh-CN') ||
+        base.materials[a].path.localeCompare(base.materials[b].path));
+    const buttons = guids.map(guid => {
+        const material = base.materials[guid];
+        const button = label('button', '');
+        const swatch = label('span', '', 'swatch');
+        if (material.texture) swatch.style.backgroundImage = `url("${base.textures[material.texture]}")`;
+        const title = label('span', decorationLabel(guid), 'decor-item');
+        title.append(label('small', decorationVariant(guid)));
+        button.append(swatch, title);
+        button.title = material.path;
+        button.dataset.guid = guid;
+        button.setAttribute('aria-pressed', String(selectedDecoration() === guid));
+        button.addEventListener('click', () => {
+            decorationBrush = guid;
+            for (const option of palette.children) option.setAttribute('aria-pressed', String(option.dataset.guid === guid));
+            updateDecorationInfo(guids.length);
+            queueRender();
+        });
+        return button;
+    });
+    palette.replaceChildren(...(buttons.length ? buttons : [label('p', '没有找到匹配的瓦片。', 'muted no-results')]));
+    updateDecorationInfo(guids.length);
+}
+
 function renderInspector() {
     el('tools').replaceChildren(...tools.map(([key, text, icon, binding]) => {
         const button = label('button', '');
@@ -345,6 +468,12 @@ function renderInspector() {
         button.addEventListener('click', () => setTool(key));
         return button;
     }));
+    const decorating = tool === 'addDecor' || tool === 'eraseDecor';
+    el('materials').hidden = decorating;
+    el('decorations').hidden = !decorating;
+    el('decorFilters').hidden = tool !== 'addDecor';
+    renderDecorationPalette();
+    if (tool === 'eraseDecor') el('decorInfo').textContent = '点击装饰本体删除。现有灯具与机关保留原有设置。';
     el('palette').replaceChildren(...Object.entries(names).map(([key, name]) => {
         const button = label('button', '');
         const swatch = label('span', '', 'swatch');
@@ -357,18 +486,19 @@ function renderInspector() {
         button.addEventListener('click', () => {
             brush = key;
             sampled = null;
-            const useRealm = key === 'blue' ? 'reality' : key === 'red' || key === 'orange' ? 'illusion' : realm;
+            const useRealm = key === 'blue' || (key === 'grey' && realm !== 'coast') ? 'reality' : key === 'red' || key === 'orange' ? 'illusion' : realm;
             if (useRealm !== realm) switchView(section, useRealm, false);
             setTool(tool === 'erase' ? 'erase' : 'paint');
         });
         return button;
     }));
     const layer = layerChoice();
-    el('brushInfo').textContent = tool === 'erase' ? '直接擦除点中的方块。两边重合的常态地块一起删除。' : sampled ? `已取样：${base.materials[sampled.guid].name}` :
+    el('brushInfo').textContent = tool === 'erase' ? '两边重合的常态地块一起删除，灰石只在现实删除。' : sampled ? `已取样：${base.materials[sampled.guid].name}` :
         layer === 'blue' ? '蓝色方块只出现在现实地图。' :
         layer === 'red' ? '红色方块只出现在幻觉地图。' :
-        brush === 'orange' ? '幻觉地图的常态地板，使用普通石地板图层。' : '常态地板在幻觉地图自动换成橙褐砖。';
-    el('scopeLabel').hidden = tool === 'erase' || realm === 'coast' || layer !== 'terrain' || isOrangeBrush();
+        brush === 'orange' ? '幻觉地图的常态地板，使用普通石地板图层。' :
+        brush === 'grey' ? '灰石只在现实地图绘制。' : '常态地板在幻觉地图自动换成橙褐砖。';
+    el('scopeLabel').hidden = tool === 'erase' || realm === 'coast' || layer !== 'terrain' || isOrangeBrush() || isGrayBrush();
     const object = selectedObject();
     const panel = el('properties');
     const fields = el('propertyFields');
@@ -386,7 +516,7 @@ function renderInspector() {
             const palette = document.createElement('select');
             palette.add(new Option('请选择平台颜色', ''));
             for (const [key, [text, scope]] of Object.entries(platformStyles))
-                if (realm !== 'coast' || scope === 'both') palette.add(new Option(text, key));
+                if (realm !== 'coast' || ['grey', 'green'].includes(key)) palette.add(new Option(realm === 'coast' && key === 'grey' ? '灰石' : text, key));
             palette.value = routeSettings.material;
             palette.addEventListener('change', () => { routeSettings.material = palette.value; renderInspector(); });
             fields.append(field('平台颜色与形态', palette));
@@ -474,6 +604,8 @@ function refreshTip() {
         removePlatform: '点击移动平台本体删除 · Ctrl+Z 撤销',
         checkpoint: '点击地面上方一格放置存档点，标记会落在脚边',
         coin: '点击格子放置金币 · 可在右侧选择所属形态',
+        addDecor: '选择装饰物后点击格子放置 · 仅在当前形态生效',
+        eraseDecor: '点击装饰物本体删除 · Ctrl+Z 撤销',
     };
     el('instruction').textContent = placement ? `点击设置${placement === 'to' ? '终点' : '位置'} · Esc 取消` : instructions[tool];
     el('cancelRoute').hidden = !routeStart && !placement;
@@ -488,21 +620,28 @@ function refresh() {
 }
 
 function switchView(newSection, newRealm, changeCamera) {
+    const preserveSeam = seamFocused && ['03', '04'].includes(section) && ['03', '04'].includes(newSection);
+    if (preserveSeam && section !== newSection) {
+        const [dx, dy] = sectionOffset(newSection);
+        camera.x -= dx;
+        camera.y -= dy;
+    }
     section = newSection;
     realm = newRealm;
     selected = routeStart = routeEnd = placement = null;
     hover = null;
-    if (sampled || (brush === 'blue' && realm !== 'reality') || (['red', 'orange'].includes(brush) && realm !== 'illusion')) {
+    if (sampled || (brush === 'blue' && realm !== 'reality') || (brush === 'grey' && realm === 'illusion') || (['red', 'orange'].includes(brush) && realm !== 'illusion')) {
         sampled = null;
-        brush = 'grey';
+        brush = realm === 'illusion' ? 'green' : 'grey';
     }
-    if (changeCamera) fit(false);
+    if (changeCamera && !preserveSeam) fit(false);
     refresh();
     notice('');
 }
 
 function setTool(next) {
     tool = next;
+    if (next === 'addDecor' || next === 'eraseDecor') el('context').checked = true;
     selected = routeStart = routeEnd = placement = null;
     renderInspector();
     refreshTip();
@@ -510,12 +649,21 @@ function setTool(next) {
 }
 
 function fit(all = true) {
+    seamFocused = false;
     const [x0, y0, x1, y1] = bounds();
     const initialCoast = !all && section === '01';
     const width = initialCoast ? Math.min(48, x1 - x0) : x1 - x0;
     const height = Math.max(18, y1 - y0);
     camera = { x: x0 + width / 2, y: (y0 + y1) / 2,
         scale: Math.max(3, Math.min(32, (map.clientWidth - 42) / width, (map.clientHeight - 48) / height)) };
+    queueRender();
+}
+
+function focusSeam() {
+    const [dx, dy] = sectionOffset('04');
+    camera = { x: dx + 8, y: dy - 4.5, scale: Math.max(4, Math.min(29, (map.clientWidth - 50) / 21, (map.clientHeight - 52) / 27)) };
+    seamFocused = true;
+    notice('上涨区与塔中段按 Unity 世界坐标接在一起');
     queueRender();
 }
 
@@ -574,6 +722,52 @@ function renderedCells(sectionId, scope, layer, visit) {
     }
 }
 
+function renderedTowerLayer(scope, layer, visit) {
+    for (const id of connectedSections(scope)) {
+        const [dx, dy] = sectionOffset(id, scope);
+        renderedCells(id, scope, layer, (x, y, guid, changed) => visit(x + dx, y + dy, guid, changed));
+    }
+}
+
+function tileTool() {
+    return ['paint', 'erase', 'sample'].includes(tool);
+}
+
+function decorationSize(guid) {
+    const image = images.get(base.materials[guid]?.texture);
+    const unitSize = (pixels) => pixels ? Math.max(.5, Math.min(5, pixels / 32)) : 1;
+    return [unitSize(image?.naturalWidth), unitSize(image?.naturalHeight)];
+}
+
+function editDecoration(point) {
+    const [x, y] = point.cell;
+    const before = clone(edits);
+    if (tool === 'addDecor') {
+        const layer = view().decorationLayer;
+        if (!layer) { notice('这个区域没有可编辑的装饰图层', true); return; }
+        if (currentTile(section, realm, layer, x, y)) { notice('这一格已有装饰，请先移除原装饰', true); return; }
+        const guid = selectedDecoration();
+        setCell(realm, layer, x, y, guid);
+        notice(`已放置${decorationLabel(guid)}`);
+    } else {
+        const [wx, wy] = point.world;
+        let target;
+        for (const layer of Object.keys(view().layers).filter(isDecorationLayer)) {
+            renderedCells(section, realm, layer, (cx, cy, guid) => {
+                const [w, h] = decorationSize(guid);
+                const left = cx + (1 - w) / 2;
+                if (wx >= left && wx < left + w && wy >= cy && wy < cy + h) target = { layer, cx, cy, guid };
+            });
+        }
+        if (!target || isProtectedDecoration(sourceTiles.get(sourceKey(section, realm, target.layer, target.cx, target.cy)))) {
+            notice('请点击可编辑的装饰物本体', true); return;
+        }
+        setCell(realm, target.layer, target.cx, target.cy, null);
+        notice('已删除装饰 · 可撤销');
+    }
+    changed(before);
+}
+
 function render() {
     const width = map.clientWidth;
     const height = map.clientHeight;
@@ -619,8 +813,7 @@ function render() {
     const tile = (x, y, guid, altered, layer = 'terrain', sx = 1, sy = 1, prop = false) => {
         if (x < left - 4 || x > right + 2 || y < bottom - 5 || y > top + 2) return;
         const image = images.get(base.materials[guid]?.texture);
-        const tileW = prop && image?.naturalWidth ? Math.max(.5, Math.min(5, image.naturalWidth / 32)) : sx;
-        const tileH = prop && image?.naturalHeight ? Math.max(.5, Math.min(5, image.naturalHeight / 32)) : sy;
+        const [tileW, tileH] = prop ? decorationSize(guid) : [sx, sy];
         const [px, py] = project(x + (sx - tileW) / 2, y + tileH);
         if (image?.naturalWidth) ctx.drawImage(image, px, py, tileW * scale + .4, tileH * scale + .4);
         else { ctx.fillStyle = tileColor(layer); ctx.fillRect(px, py, tileW * scale, tileH * scale); }
@@ -628,19 +821,40 @@ function render() {
     };
     if (decor) {
         ctx.globalAlpha = .58;
-        for (const [x, y, guid] of view().context) tile(x, y, guid, false, 'terrain', 1, 1, true);
+        for (const id of connectedSections(realm)) {
+            const [dx, dy] = sectionOffset(id);
+            for (const [x, y, guid] of base.sections[id].views[realm].context) tile(x + dx, y + dy, guid, false, 'terrain', 1, 1, true);
+        }
         ctx.globalAlpha = 1;
     }
     if (realm !== 'coast' && elementVisible('ghost')) {
         const otherLayer = realm === 'reality' ? 'red' : 'blue';
         ctx.globalAlpha = .38;
-        renderedCells(section, otherRealm(), otherLayer, (x, y, guid) => tile(x, y, guid, false, otherLayer));
+        renderedTowerLayer(otherRealm(), otherLayer, (x, y, guid) => tile(x, y, guid, false, otherLayer));
         ctx.globalAlpha = 1;
     }
-    for (const layer of ['terrain', 'blue', 'red']) renderedCells(section, realm, layer, (x, y, guid, change) => tile(x, y, guid, change, layer));
+    if (realm !== 'coast') {
+        for (const id of connectedSections(realm).slice(1)) {
+            const [dx, dy] = sectionOffset(id);
+            const [px, py] = project(dx, dy);
+            if (py < 0 || py > height) continue;
+            ctx.strokeStyle = '#9fbf9b45';
+            ctx.setLineDash([3, 5]);
+            ctx.beginPath(); ctx.moveTo(Math.max(0, px), py); ctx.lineTo(Math.min(width, px + 43 * scale), py); ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.font = '11px "Microsoft YaHei", sans-serif'; ctx.fillStyle = '#b9cfb0';
+            ctx.fillText(`${id} ${sectionNames[id]}接缝`, Math.max(10, px - 94), py - 6);
+        }
+    }
+    for (const layer of ['terrain', 'blue', 'red']) renderedTowerLayer(realm, layer, (x, y, guid, change) => tile(x, y, guid, change, layer));
+    if (decor) {
+        for (const layer of Object.keys(view().layers).filter(isDecorationLayer))
+            renderedCells(section, realm, layer, (x, y, guid, change) => tile(x, y, guid, change, 'terrain', 1, 1, true));
+    }
     for (const edit of Object.values(edits.cells)) {
-        if (edit.section !== section || edit.realm !== realm || edit.after) continue;
-        const [px, py] = project(edit.cell[0], edit.cell[1] + 1);
+        if (edit.realm !== realm || edit.after || (isDecorationLayer(edit.layer) && (!decor || edit.section !== section))) continue;
+        const [dx, dy] = sectionOffset(edit.section);
+        const [px, py] = project(edit.cell[0] + dx, edit.cell[1] + dy + 1);
         ctx.strokeStyle = '#e597878c';
         ctx.strokeRect(px + 1, py + 1, scale - 2, scale - 2);
     }
@@ -691,7 +905,7 @@ function render() {
             ctx.fillText(active ? obj.name : objectNames[obj.kind], px + 11, py - 8);
         }
     }
-    if (hover && within(...hover.cell)) {
+    if (hover && (tileTool() ? ownerAt(realm, ...hover.cell) : within(...hover.cell))) {
         const [x, y] = hover.cell;
         const [px, py] = project(x, y + 1);
         ctx.fillStyle = tool === 'erase' ? '#efaa8b3e' : '#b4e6ae29';
@@ -717,7 +931,7 @@ function renderOverview() {
     const ctx = context(mini);
     const g = overviewGeometry();
     ctx.clearRect(0, 0, mini.clientWidth, mini.clientHeight);
-    for (const layer of Object.keys(view().layers)) {
+    for (const layer of ['terrain', 'blue', 'red']) {
         ctx.fillStyle = tileColor(layer);
         renderedCells(section, realm, layer, (x, y) => ctx.fillRect(g.x + x * g.scale, g.y - (y + 1) * g.scale, g.scale + .2, g.scale + .2));
     }
@@ -780,8 +994,10 @@ map.addEventListener('pointerdown', event => {
         const target = hitObject(point, 'platform');
         if (target?.editable) removeObject(target);
         else notice('请点选可编辑的移动平台本体', true);
-    } else if (!within(x, y)) {
+    } else if (!(tileTool() ? ownerAt(realm, x, y) : within(x, y))) {
         notice('这里在该区域的可编辑范围之外', true);
+    } else if (tool === 'addDecor' || tool === 'eraseDecor') {
+        editDecoration(point);
     } else if (tool === 'paint' || tool === 'erase') {
         map.setPointerCapture(event.pointerId);
         drag = { mode: 'stroke', before: clone(edits), cell: [x, y], erased: new Set() };
@@ -818,7 +1034,7 @@ map.addEventListener('pointermove', event => {
     if (drag?.mode === 'pan') {
         camera.x = drag.x - (point.screen[0] - drag.start[0]) / camera.scale;
         camera.y = drag.y + (point.screen[1] - drag.start[1]) / camera.scale;
-    } else if (drag?.mode === 'stroke' && within(...point.cell)) {
+    } else if (drag?.mode === 'stroke' && ownerAt(realm, ...point.cell)) {
         drawStroke(drag.cell, point.cell);
         drag.cell = point.cell;
     }
@@ -891,6 +1107,7 @@ function exportFile() {
 
 function readEdits(content) {
     const legacy = base.compatibleDrafts.includes(content?.source?.sha256);
+    const visualCells = content?.source?.sha256 === base.visualRebase?.sha256 ? base.visualRebase?.cells : {};
     if (content?.schema !== contract || content.version !== 1 || content.source?.scene !== base.source.scene ||
         (!legacy && content.source?.sha256 !== base.source.sha256))
         throw Error('改动文件与这份地图的基准版本不一致。');
@@ -902,21 +1119,48 @@ function readEdits(content) {
         const { section: id, realm: scope, layer, cell, before, after } = edit;
         const data = base.sections[id]?.views[scope]?.layers[layer];
         if (!data || !Array.isArray(cell) || cell.length !== 3 || !cell.every(Number.isInteger) || cell[2] !== 0 ||
-            !within(cell[0], cell[1], base.sections[id].bounds) || (after !== null && !Object.hasOwn(base.materials, after))) throw Error('发现无效格子或材质。');
-        const desired = legacy ? realmTile(after, scope, layer) : after;
+            (after !== null && !Object.hasOwn(base.materials, after))) throw Error('发现无效格子或材质。');
+        if (isDecorationLayer(layer) && (isProtectedDecoration(before) || (after && !Object.hasOwn(base.decorationCatalog, after))))
+            throw Error('装饰改动包含受保护的灯具、机关或无效素材。');
+        const key = sourceKey(id, scope, layer, cell[0], cell[1]);
+        const visual = visualCells?.[key];
+        const current = sourceTiles.get(key) || null;
+        const prior = visual?.[1] === current ? visual[0] : current;
+        const desired = visual && after === prior && prior !== current
+            ? current
+            : legacy ? realmTile(after, scope, layer) : after;
         const normalized = sourceEntry(id, scope, layer, cell[0], cell[1], desired);
+        if (typeof edit.sharedErase === 'boolean' && desired === null) normalized.sharedErase = edit.sharedErase;
         if (normalized.tilemapId !== edit.tilemapId || (normalized.before !== before &&
-            !(legacy && (normalized.before === desired || normalized.before === realmTile(before, scope, layer)))))
+            !(legacy && (normalized.before === desired || prior === before || normalized.before === realmTile(before, scope, layer)))))
             throw Error(`格子 ${id} ${realmNames[scope]} (${cell[0]}, ${cell[1]}) 已变化，无法安全合并。`);
-        if (normalized.before !== desired) result.cells[sourceKey(id, scope, layer, cell[0], cell[1])] = normalized;
+        if (legacy && layer === 'terrain' && !before && !normalized.before && desired) {
+            const [wx, wy] = normalized.worldCell;
+            const presentAtSeam = Object.entries(base.sections).some(([otherId, sectionData]) => {
+                const other = sectionData.views[scope];
+                return otherId !== id && other?.layers.terrain &&
+                    sourceTiles.get(sourceKey(otherId, scope, 'terrain', wx - other.origin[0], wy - other.origin[1])) === desired;
+            });
+            if (presentAtSeam) continue;
+        }
+        if (legacy && normalized.before === desired) continue;
+        if (!within(cell[0], cell[1], base.sections[id].bounds)) throw Error('发现超出区域范围的改动。');
+        if (normalized.before !== desired) result.cells[key] = normalized;
     }
     for (const edit of Object.values(result.cells)) {
-        if (edit.layer !== 'terrain' || edit.realm === 'coast' || !edit.before || edit.after) continue;
+        if (edit.layer !== 'terrain' || edit.realm === 'coast' || !edit.before || edit.after || edit.sharedErase === false || isGrayTile(edit.before)) continue;
         const opposite = edit.realm === 'reality' ? 'illusion' : 'reality';
-        const [x, y] = edit.cell;
-        const key = sourceKey(edit.section, opposite, 'terrain', x, y);
-        if (!result.cells[key] && sourceTiles.has(key))
-            result.cells[key] = sourceEntry(edit.section, opposite, 'terrain', x, y, null);
+        const origin = base.sections[edit.section].views[opposite].origin;
+        const worldX = origin[0] + edit.cell[0];
+        const worldY = origin[1] + edit.cell[1];
+        for (const id of connectedSections(opposite)) {
+            const [ox, oy] = base.sections[id].views[opposite].origin;
+            const x = worldX - ox;
+            const y = worldY - oy;
+            const key = sourceKey(id, opposite, 'terrain', x, y);
+            if (!result.cells[key] && sourceTiles.has(key) && !isGrayTile(sourceTiles.get(key)))
+                result.cells[key] = { ...sourceEntry(id, opposite, 'terrain', x, y, null), sharedErase: true };
+        }
     }
     for (const edit of content.objectChanges) {
         const { section: id, realm: scope, after } = edit;
@@ -924,11 +1168,19 @@ function readEdits(content) {
         if (!dest || !/^([0-9]+|new-[a-z0-9-]+)$/.test(edit.id)) throw Error('物件不属于该区域。');
         const key = objectKey(id, scope, edit.id);
         const original = sourceObjects.get(key) || null;
+        if (legacy && !original && !after && edit.op === 'remove' && edit.before?.id === edit.id &&
+            edit.before.editable === true && edit.before.path?.startsWith(`${dest.root}/`)) continue;
         if (legacy && original && (!edit.before || JSON.stringify(original.at) !== JSON.stringify(edit.before.at) ||
             JSON.stringify(original.to) !== JSON.stringify(edit.before.to) || original.speed !== edit.before.speed))
             throw Error(`物件 ${original.name} 已变化，无法安全合并。`);
-        if (legacy && !original && dest.objects.some(object => object.name.endsWith(` ${edit.id}`)))
-            throw Error(`物件 ${edit.id} 已经写入 Unity，请保留旧 JSON 供核对。`);
+        if (legacy && !original) {
+            const applied = dest.objects.find(object => object.name.endsWith(` ${edit.id}`));
+            if (applied) {
+                if (edit.op === 'add' && after?.kind === 'checkpoint' && applied.kind === after.kind && applied.stage === after.stage &&
+                    applied.action === after.action && Array.isArray(after.at) && nearEqual(applied.at, after.at)) continue;
+                throw Error(`物件 ${edit.id} 已经写入 Unity，请保留旧 JSON 供核对。`);
+            }
+        }
         if (original && !original.editable) throw Error('改动包含受保护的机关。');
         if (!original && !after) throw Error('删除目标不存在。');
         const loc = (p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) && within(...p, base.sections[id].bounds);
@@ -937,9 +1189,11 @@ function readEdits(content) {
         if (after?.kind === 'platform' && (!loc(after.to) || nearEqual(after.at, after.to) || !(after.speed >= .25 && after.speed <= 20) ||
             (!original && (!Number.isInteger(after.width) || after.width < 1 || after.width > 12 || !Number.isInteger(after.height) || after.height < 1 || after.height > 5))))
             throw Error('移动平台的尺寸、速度或路线无效。');
-        const style = after?.material || 'grey';
+        const previousGray = after?.material === 'grey' && scope === 'illusion' && after.tileGuid === realmTile(base.palette.grey, 'illusion');
+        const style = previousGray ? 'orange' : after?.material || 'green';
         if (after?.kind === 'platform' && !original && (!Object.hasOwn(platformStyles, style) ||
-            (platformStyles[style][1] !== 'both' && platformStyles[style][1] !== scope))) throw Error('移动平台颜色与形态不匹配。');
+            (scope !== 'coast' && platformStyles[style][1] !== 'both' && platformStyles[style][1] !== scope) ||
+            (scope === 'coast' && !['grey', 'green'].includes(style)))) throw Error('移动平台颜色与形态不匹配。');
         const target = after && (original ? { ...original, at: after.at, ...(original.kind === 'platform' && { to: after.to, speed: after.speed }) } :
             { id: edit.id, name: objectNames[after.kind], kind: after.kind, at: after.at, editable: true,
                 ...(after.kind === 'platform' ? { to: after.to, width: after.width, height: after.height,
@@ -963,8 +1217,9 @@ function review() {
             if (!cells.length && !items.length) continue;
             lines.push(`${id} ${sectionNames[id]}  /  ${realmNames[scope]}`);
             for (const edit of cells) {
-                const change = edit.after ? `${edit.before ? '替换' : '添加'} ${base.materials[edit.after].name}` : '删除方块';
-                lines.push(`  (${edit.cell[0]}, ${edit.cell[1]})  ${change} · ${edit.layer}`);
+                const decoration = isDecorationLayer(edit.layer);
+                const change = edit.after ? `${edit.before ? '替换' : '添加'} ${base.materials[edit.after].name}` : decoration ? '删除装饰' : '删除方块';
+                lines.push(`  (${edit.cell[0]}, ${edit.cell[1]})  ${change} · ${decoration ? '装饰物' : edit.layer}`);
             }
             for (const edit of items) {
                 const object = edit.after || edit.before;
@@ -980,6 +1235,7 @@ function review() {
 el('undo').addEventListener('click', () => history(true));
 el('redo').addEventListener('click', () => history(false));
 el('fit').addEventListener('click', () => fit());
+el('seam').addEventListener('click', focusSeam);
 el('zoomIn').addEventListener('click', () => zoomAt(map.clientWidth / 2, map.clientHeight / 2, 1.25));
 el('zoomOut').addEventListener('click', () => zoomAt(map.clientWidth / 2, map.clientHeight / 2, .8));
 el('cancelRoute').addEventListener('click', cancelPlacement);
@@ -1003,6 +1259,8 @@ el('file').addEventListener('change', async () => {
     } catch (error) { notice(error.message, true); }
 });
 for (const id of ['grid', 'routes', 'context', 'ghost']) el(id).addEventListener('change', queueRender);
+el('decorSearch').addEventListener('input', renderDecorationPalette);
+el('decorCategory').addEventListener('change', renderDecorationPalette);
 let noteBefore = null;
 el('notes').addEventListener('focus', () => noteBefore = clone(edits));
 el('notes').addEventListener('input', event => { edits.notes = event.target.value; save(); });

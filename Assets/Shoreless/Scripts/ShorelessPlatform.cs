@@ -9,6 +9,7 @@ public sealed class ShorelessPlatform : MonoBehaviour
     public Transform destination;
     public int waterSurface;
     public bool followWaterToLowTide;
+    [SerializeField] bool followWaterWithoutLimits;
     public float speed = 3.5f;
 
     Rigidbody2D body;
@@ -54,6 +55,7 @@ public sealed class ShorelessPlatform : MonoBehaviour
     {
         float waterY = water.SurfaceY(waterSurface);
         float target = waterY - bottomOffset - .12f;
+        if (followWaterWithoutLimits) return target;
         float upper = destination ? destination.position.y : origin.y + water.amplitude;
         float lower = followWaterToLowTide ? float.NegativeInfinity : origin.y;
         return Mathf.Clamp(target, lower, upper);
