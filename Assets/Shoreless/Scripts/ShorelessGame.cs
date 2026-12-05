@@ -23,7 +23,6 @@ public sealed class ShorelessGame : MonoBehaviour
     const float TowerWidth = 44f;
     const float TowerBottom = -3f;
     const float FloodStartBelowSpawn = 3.95f;
-    const float FastFloodStartBelowCheckpoint = 8f;
     const float FloodWaterlineMargin = .45f;
     const float ShakeDuration = .15f;
     const float RespawnDelay = 1f;
@@ -174,16 +173,18 @@ public sealed class ShorelessGame : MonoBehaviour
                 break;
 
             case ShorelessTrigger.Action.FasterFlood:
-                if (startedFastFlood) break;
-                startedFastFlood = true;
                 Stage = Mathf.Max(Stage, 2);
-                float fastFloodStart = point.y - RealmHeight - FastFloodStartBelowCheckpoint;
-                towerWater.ResetTo(fastFloodStart, true, true);
-                SaveCheckpoint(point, true, true);
+                if (towerWater.Flooding && !startedFastFlood)
+                {
+                    // The upper checkpoint changes the speed without moving the waterline.
+                    towerWater.SpeedUp(towerWater.Height);
+                    startedFastFlood = true;
+                }
+                SaveCheckpoint(point, towerWater.Flooding, startedFastFlood);
                 break;
 
             case ShorelessTrigger.Action.Checkpoint:
-                SaveCheckpoint(point, towerWater.Flooding, Stage >= 2 && towerWater.Flooding);
+                SaveCheckpoint(point, towerWater.Flooding, startedFastFlood);
                 break;
 
             case ShorelessTrigger.Action.Finish:
@@ -258,6 +259,7 @@ public sealed class ShorelessGame : MonoBehaviour
         }
 
         Stage = checkpointStage;
+        startedFastFlood = checkpointFast;
         towerWater.ResetTo(checkpointWater, checkpointFlood, checkpointFast);
         foreach (var lift in GetComponentsInTower())
             lift.ResetToStart();

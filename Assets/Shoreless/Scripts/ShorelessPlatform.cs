@@ -55,7 +55,9 @@ public sealed class ShorelessPlatform : MonoBehaviour
     {
         float waterY = water.SurfaceY(waterSurface);
         float target = waterY - bottomOffset - .12f;
-        if (followWaterWithoutLimits) return target;
+        // The upper tower raft stays on its support until the flood reaches its base.
+        if (followWaterWithoutLimits)
+            return water.Flooding ? Mathf.Max(origin.y, target) : origin.y;
         float upper = destination ? destination.position.y : origin.y + water.amplitude;
         float lower = followWaterToLowTide ? float.NegativeInfinity : origin.y;
         return Mathf.Clamp(target, lower, upper);
