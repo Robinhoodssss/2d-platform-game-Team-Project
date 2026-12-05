@@ -93,6 +93,7 @@ public sealed class ShorelessPlayer : MonoBehaviour
             shortHop = false;
         }
 
+        if (Grounded && platform) platform.StandOn();
         body.gravityScale = !Grounded && vertical < 0f ? gravityScale * fallMultiplier : gravityScale;
         horizontal = Mathf.MoveTowards(horizontal, direction * speed,
             (direction == 0f ? deceleration : acceleration) * Time.fixedDeltaTime);

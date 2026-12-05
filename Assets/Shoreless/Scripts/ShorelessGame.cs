@@ -26,6 +26,7 @@ public sealed class ShorelessGame : MonoBehaviour
     const float FloodWaterlineMargin = .45f;
     const float ShakeDuration = .15f;
     const float RespawnDelay = 1f;
+    const float UpperCheckpointRecoveryTime = 4.5f;
 
     public bool InTower { get; private set; }
     public bool InIllusion { get; private set; }
@@ -42,7 +43,8 @@ public sealed class ShorelessGame : MonoBehaviour
     Rigidbody2D playerBody;
     SpriteRenderer playerArt;
     bool respawning;
-    float deathStarted;
+    float shakeStarted = float.NegativeInfinity;
+    float shakeAmount;
     public float RealmHeight => InIllusion ? illusion.position.y - reality.position.y : 0f;
 
     void Start()
@@ -91,12 +93,8 @@ public sealed class ShorelessGame : MonoBehaviour
 
     void LateUpdate()
     {
-        Vector2 shake = Vector2.zero;
-        if (respawning)
-        {
-            float strength = Mathf.Clamp01(1f - (Time.time - deathStarted) / ShakeDuration);
-            if (strength > 0f) shake = Random.insideUnitCircle * (.35f * strength);
-        }
+        float strength = Mathf.Clamp01(1f - (Time.time - shakeStarted) / ShakeDuration);
+        Vector2 shake = strength > 0f ? Random.insideUnitCircle * (shakeAmount * strength) : Vector2.zero;
 
         if (!InTower)
         {
@@ -224,11 +222,17 @@ public sealed class ShorelessGame : MonoBehaviour
         player.PlayCheckpointFlash();
     }
 
+    public void ShakeCamera(float amount)
+    {
+        shakeStarted = Time.time;
+        shakeAmount = amount;
+    }
+
     public void Respawn()
     {
         if (Finished || respawning) return;
         respawning = true;
-        deathStarted = Time.time;
+        ShakeCamera(.35f);
         player.enabled = false;
         playerBody.simulated = false;
         StartCoroutine(PlayDeathAndRespawn());
@@ -260,7 +264,15 @@ public sealed class ShorelessGame : MonoBehaviour
 
         Stage = checkpointStage;
         startedFastFlood = checkpointFast;
-        towerWater.ResetTo(checkpointWater, checkpointFlood, checkpointFast);
+        float restoreWater = checkpointWater;
+        if (checkpointFlood && checkpointStage >= 2)
+        {
+            float speed = checkpointFast ? towerWater.fastSpeed : towerWater.riseSpeed;
+            float surfaceBase = towerWater.SurfaceY(InIllusion ? 1 : 0) - towerWater.Height;
+            float safeWater = player.FeetY - surfaceBase - speed * UpperCheckpointRecoveryTime;
+            restoreWater = Mathf.Min(restoreWater, safeWater);
+        }
+        towerWater.ResetTo(restoreWater, checkpointFlood, checkpointFast);
         foreach (var lift in GetComponentsInTower())
             lift.ResetToStart();
     }
