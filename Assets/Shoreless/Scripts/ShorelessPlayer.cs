@@ -13,7 +13,12 @@ public sealed class ShorelessPlayer : MonoBehaviour
     [SerializeField] float coyoteTime = .1f;
     [SerializeField] float jumpBufferTime = .12f;
     [SerializeField] LayerMask ground = 1;
+    [SerializeField] AudioSource actionAudio;
+    [SerializeField] AudioClip illusionIn;
+    [SerializeField] AudioClip illusionOut;
+    [SerializeField] AudioClip jumpSound;
 
+    ShorelessPlayerAppearance appearance;
     Rigidbody2D body;
     SpriteRenderer art;
     Animator animator;
@@ -28,7 +33,8 @@ public sealed class ShorelessPlayer : MonoBehaviour
     bool shortHop;
     bool wasGrounded;
 
-    public float FeetY => body.position.y - .57f;
+    internal const float FeetOffset = .57f;
+    public float FeetY => body.position.y - FeetOffset;
     public bool Grounded { get; private set; }
 
     void Awake()
@@ -36,6 +42,7 @@ public sealed class ShorelessPlayer : MonoBehaviour
         body = GetComponent<Rigidbody2D>();
         art = GetComponentInChildren<SpriteRenderer>();
         animator = art.GetComponent<Animator>();
+        appearance = new ShorelessPlayerAppearance(art);
         artScale = art.transform.localScale;
         gravityScale = body.gravityScale;
         launchSpeed = Mathf.Sqrt(2f * -Physics2D.gravity.y * gravityScale * jumpHeight);
@@ -74,6 +81,7 @@ public sealed class ShorelessPlayer : MonoBehaviour
         if (jumpBufferUntil > Time.time && groundedUntil > Time.time)
         {
             vertical = launchSpeed + Mathf.Max(0f, ride.y);
+            PlayActionSound(jumpSound);
             jumpBufferUntil = groundedUntil = 0f;
             shortHop = true;
             Grounded = false;
@@ -86,6 +94,7 @@ public sealed class ShorelessPlayer : MonoBehaviour
             shortHop = false;
         }
 
+        if (Grounded && platform) platform.StandOn();
         body.gravityScale = !Grounded && vertical < 0f ? gravityScale * fallMultiplier : gravityScale;
         horizontal = Mathf.MoveTowards(horizontal, direction * speed,
             (direction == 0f ? deceleration : acceleration) * Time.fixedDeltaTime);
@@ -96,7 +105,24 @@ public sealed class ShorelessPlayer : MonoBehaviour
     void LateUpdate()
     {
         art.transform.localScale = Vector3.Lerp(art.transform.localScale, artScale, 12f * Time.deltaTime);
+        appearance.Refresh();
     }
+
+    public void SetIllusionPalette(bool illusion) => appearance.SetIllusion(illusion);
+
+    public void PlayRealmSwitch(bool inIllusion) => PlayActionSound(inIllusion ? illusionIn : illusionOut);
+
+    void PlayActionSound(AudioClip clip)
+    {
+        if (actionAudio && clip)
+            actionAudio.PlayOneShot(clip);
+    }
+
+    public void PlayCheckpointFlash() => appearance.PlayCheckpointFlash();
+
+    void OnDisable() => appearance?.StopFlash();
+
+    void OnDestroy() => appearance?.Dispose();
 
     public bool CanArriveAt(Vector2 point)
     {
