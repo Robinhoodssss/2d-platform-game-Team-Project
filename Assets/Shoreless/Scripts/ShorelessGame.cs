@@ -21,12 +21,11 @@ public sealed class ShorelessGame : MonoBehaviour
     [SerializeField] float towerTop = 200f;
 
     const float TowerWidth = 44f;
+    const float TowerCameraPlayerOffset = .14f;
     const float TowerBottom = -3f;
-    const float FloodStartBelowSpawn = 3.95f;
-    const float FloodWaterlineMargin = .45f;
     const float ShakeDuration = .15f;
     const float RespawnDelay = 1f;
-    const float UpperCheckpointRecoveryTime = 4.5f;
+    const float FloodWaterGap = 5f;
 
     public bool InTower { get; private set; }
     public bool InIllusion { get; private set; }
@@ -38,7 +37,6 @@ public sealed class ShorelessGame : MonoBehaviour
     bool checkpointFlood;
     bool checkpointFast;
     bool startedFastFlood;
-    float checkpointWater;
     ShorelessWaterLever[] levers;
     Rigidbody2D playerBody;
     SpriteRenderer playerArt;
@@ -115,13 +113,13 @@ public sealed class ShorelessGame : MonoBehaviour
         if (!respawning && player.Grounded && Stage + 1 < stageEntries.Length && feet >= stageEntries[Stage + 1])
             Stage++;
 
-        // Keep the entire visible rectangle in the active tower, including during shake.
         float size = TowerCameraSize;
         float halfViewWidth = size * view.aspect;
         float left = reality.position.x;
         float baseY = reality.position.y + RealmHeight;
-        float towerX = Mathf.Clamp(player.transform.position.x + shake.x,
-            left + halfViewWidth, left + TowerWidth - halfViewWidth);
+        // Keep the player slightly right of center as the camera follows the right shaft.
+        float followX = player.transform.position.x - halfViewWidth * TowerCameraPlayerOffset;
+        float towerX = Mathf.Max(left + halfViewWidth, followX + shake.x);
         float towerY = Mathf.Clamp(player.transform.position.y + size * .45f + shake.y,
             baseY + TowerBottom + size, baseY + towerTop - size);
         view.orthographicSize = size;
@@ -159,8 +157,7 @@ public sealed class ShorelessGame : MonoBehaviour
                 if (towerParallaxBg) towerParallaxBg.SetActive(true);
                 Stage = 0;
                 checkpoint = towerStart.position;
-                checkpointWater = towerWater.low;
-                towerWater.ResetTo(checkpointWater, false, false);
+                towerWater.ResetTo(towerWater.low, false, false);
                 player.Teleport(checkpoint);
                 break;
 
@@ -208,15 +205,9 @@ public sealed class ShorelessGame : MonoBehaviour
         checkpointFast = fast;
         if (startFlood)
         {
-            // The tower camera looks ahead vertically. Keep the first waterline above the bottom of the view.
-            float belowSpawn = Mathf.Min(FloodStartBelowSpawn, TowerCameraSize * .55f - FloodWaterlineMargin);
             float surfaceBase = towerWater.SurfaceY(0) - towerWater.Height;
-            checkpointWater = checkpoint.y - belowSpawn - surfaceBase;
-            towerWater.ResetTo(checkpointWater, true, fast);
-        }
-        else
-        {
-            checkpointWater = flood ? Mathf.Min(towerWater.Height, checkpoint.y - 2.5f) : towerWater.low;
+            float spawnFeet = checkpoint.y - ShorelessPlayer.FeetOffset;
+            towerWater.ResetTo(spawnFeet - surfaceBase - FloodWaterGap, true, fast);
         }
 
         player.PlayCheckpointFlash();
@@ -264,13 +255,11 @@ public sealed class ShorelessGame : MonoBehaviour
 
         Stage = checkpointStage;
         startedFastFlood = checkpointFast;
-        float restoreWater = checkpointWater;
-        if (checkpointFlood && checkpointStage >= 2)
+        float restoreWater = towerWater.low;
+        if (checkpointFlood)
         {
-            float speed = checkpointFast ? towerWater.fastSpeed : towerWater.riseSpeed;
             float surfaceBase = towerWater.SurfaceY(InIllusion ? 1 : 0) - towerWater.Height;
-            float safeWater = player.FeetY - surfaceBase - speed * UpperCheckpointRecoveryTime;
-            restoreWater = Mathf.Min(restoreWater, safeWater);
+            restoreWater = player.FeetY - surfaceBase - FloodWaterGap;
         }
         towerWater.ResetTo(restoreWater, checkpointFlood, checkpointFast);
         foreach (var lift in GetComponentsInTower())

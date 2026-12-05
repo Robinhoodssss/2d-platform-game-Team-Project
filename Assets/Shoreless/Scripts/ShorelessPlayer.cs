@@ -33,7 +33,8 @@ public sealed class ShorelessPlayer : MonoBehaviour
     bool shortHop;
     bool wasGrounded;
 
-    public float FeetY => body.position.y - .57f;
+    internal const float FeetOffset = .57f;
+    public float FeetY => body.position.y - FeetOffset;
     public bool Grounded { get; private set; }
 
     void Awake()
